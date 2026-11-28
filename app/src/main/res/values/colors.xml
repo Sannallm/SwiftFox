@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="accent">#0B6BCB</color>
+    <color name="accent_pressed">#0A5AA8</color>
+    <color name="accent_soft">#E8F1FC</color>
+    <color name="background">#FFFFFF</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="surface_alt">#F2F4F7</color>
+    <color name="address_bg">#F1F3F5</color>
+    <color name="text_primary">#16181D</color>
+    <color name="text_secondary">#5F6670</color>
+    <color name="icon">#3C434D</color>
+    <color name="divider">#E5E8EC</color>
+    <color name="tab_card">#FFFFFF</color>
+    <color name="danger">#C4314B</color>
+    <color name="warning">#B25E09</color>
+    <color name="warning_bg">#FFF4E5</color>
+    <color name="success">#1E7B3C</color>
+    <color name="scrim">#66000000</color>
+    <color name="badge_text">#FFFFFF</color>
+    <color name="white">#FFFFFF</color>
+    <color name="black">#000000</color>
+    <color name="preview_bg">#0B0C0E</color>
+    <color name="code_bg">#F5F7FA</color>
+</resources>

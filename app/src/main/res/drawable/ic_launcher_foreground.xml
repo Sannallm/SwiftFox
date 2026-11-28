@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 左耳 -->
+    <path
+        android:fillColor="#F26A12"
+        android:pathData="M40,22 L48,45 L32,38 Z" />
+    <!-- 右耳 -->
+    <path
+        android:fillColor="#F26A12"
+        android:pathData="M72,22 L64,45 L80,38 Z" />
+    <!-- 头部 -->
+    <path
+        android:fillColor="#FF7A1A"
+        android:pathData="M56,32 C49,32 43,36 39,42 L33,60 C31,72 41,86 56,86 C71,86 81,72 79,60 L73,42 C69,36 63,32 56,32 Z" />
+    <!-- 口鼻 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M56,60 L46,72 C50,79 62,79 66,72 Z" />
+    <!-- 鼻尖 -->
+    <path
+        android:fillColor="#14202B"
+        android:pathData="M53,71 L59,71 L56,75 Z" />
+    <!-- 左眼 -->
+    <path
+        android:fillColor="#14202B"
+        android:pathData="M46,52 C49,50 52,51 53,54 C50,56 47,55 46,52 Z" />
+    <!-- 右眼 -->
+    <path
+        android:fillColor="#14202B"
+        android:pathData="M66,52 C63,50 60,51 59,54 C62,56 65,55 66,52 Z" />
+    <!-- 速度线 -->
+    <path
+        android:fillColor="#FFB067"
+        android:pathData="M76,58 L92,54 L92,58 L78,62 Z" />
+    <path
+        android:fillColor="#FFB067"
+        android:pathData="M77,66 L90,63 L90,67 L79,70 Z" />
+</vector>

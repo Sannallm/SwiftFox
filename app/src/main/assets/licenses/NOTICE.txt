@@ -1,0 +1,45 @@
+SwiftFox Browser — Open Source Notices
+======================================
+
+SwiftFox 自身源代码以 Apache License 2.0 授权。
+SwiftFox source code is licensed under the Apache License, Version 2.0.
+
+本项目使用了以下开源软件 / This product includes the following open source software:
+
+1. AndroidX Core, AppCompat, Activity, RecyclerView, ConstraintLayout, DocumentFile, WebKit
+   Copyright (C) The Android Open Source Project
+   License: Apache License 2.0
+   https://developer.android.com/jetpack/androidx
+
+2. Material Components for Android
+   Copyright (C) The Android Open Source Project
+   License: Apache License 2.0
+   https://github.com/material-components/material-components-android
+
+3. Kotlin Standard Library & kotlinx.coroutines
+   Copyright (C) JetBrains s.r.o.
+   License: Apache License 2.0
+   https://kotlinlang.org
+
+4. Material Icons (icon font)
+   Copyright (C) Google LLC
+   License: Apache License 2.0
+   https://github.com/google/material-design-icons
+
+5. Eruda — Console for mobile browsers
+   Copyright (c) 2016-present liriliri
+   License: MIT
+   https://github.com/liriliri/eruda
+
+6. Chromium / Android System WebView
+   Copyright (C) The Chromium Authors
+   License: BSD 3-Clause and additional notices
+   https://www.chromium.org
+   SwiftFox 通过系统 Chromium WebView 提供网页渲染，不打包或修改 Chromium 二进制。
+
+7. Android Open Source Project (系统组件)
+   Copyright (C) The Android Open Source Project
+   License: Apache License 2.0
+
+完整许可证文本见本页后续内容。
+Full license texts follow.

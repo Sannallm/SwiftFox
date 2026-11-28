@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="toolbar_height">56dp</dimen>
+    <dimen name="address_height">40dp</dimen>
+    <dimen name="bottom_bar_height">56dp</dimen>
+    <dimen name="screen_padding">16dp</dimen>
+    <dimen name="corner_small">10dp</dimen>
+    <dimen name="corner_medium">14dp</dimen>
+    <dimen name="corner_large">22dp</dimen>
+    <dimen name="icon_size">24sp</dimen>
+</resources>
