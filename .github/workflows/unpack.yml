@@ -26,6 +26,8 @@ jobs:
           with zipfile.ZipFile(archive) as zf:
               for info in zf.infolist():
                   name = info.filename.replace('\\', '/')
+                  if name.startswith('.github/') or name == '.github':
+                      continue
                   if name.endswith('/'):
                       os.makedirs(name, exist_ok=True)
                       continue
