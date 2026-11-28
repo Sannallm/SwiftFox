@@ -10,28 +10,40 @@ permissions:
 
 jobs:
   unpack:
-    if: ${{ github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, 'Import SwiftFox source') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Unpack source archive
         run: |
-          ZIP=""
-          for f in SwiftFox-source.zip source.zip; do
-            if [ -f "$f" ]; then ZIP="$f"; break; fi
-          done
-          if [ -z "$ZIP" ]; then echo "No source archive found"; exit 0; fi
-          rm -rf _src && mkdir _src
-          unzip -q "$ZIP" -d _src
-          cp -a _src/. .
-          rm -rf _src "$ZIP"
+          python3 <<'PY'
+          import glob, os, shutil, zipfile
+          archives = [a for a in sorted(glob.glob('*source.zip')) + ['source.zip'] if os.path.isfile(a)]
+          if not archives:
+              print('No source archive found')
+              raise SystemExit(0)
+          archive = archives[0]
+          with zipfile.ZipFile(archive) as zf:
+              for info in zf.infolist():
+                  name = info.filename.replace('\\', '/')
+                  if name.endswith('/'):
+                      os.makedirs(name, exist_ok=True)
+                      continue
+                  os.makedirs(os.path.dirname(name) or '.', exist_ok=True)
+                  with zf.open(info) as src, open(name, 'wb') as dst:
+                      shutil.copyfileobj(src, dst)
+          os.remove(archive)
+          print('Extracted', archive)
+          PY
 
       - name: Commit imported source
         run: |
           git config user.name "SwiftFox Bot"
           git config user.email "bot@users.noreply.github.com"
           git add -A
-          if git diff --cached --quiet; then echo "Nothing to commit"; exit 0; fi
+          if git diff --cached --quiet; then
+            echo "Nothing to commit"
+            exit 0
+          fi
           git commit -m "Import SwiftFox source"
           git push
