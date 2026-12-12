@@ -24,6 +24,8 @@ class LicensesActivity : AppCompatActivity() {
         builder.append("\n\n")
         builder.append(read("licenses/APACHE-2.0.txt"))
         builder.append("\n\n")
+        builder.append(read("licenses/MPL-2.0.txt"))
+        builder.append("\n\n")
         builder.append(read("licenses/MIT-ERUDA.txt"))
         builder.append("\n\n")
         builder.append(read("licenses/BSD-CHROMIUM.txt"))

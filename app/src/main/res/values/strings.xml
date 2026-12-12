@@ -180,7 +180,7 @@
     <string name="settings_translate_lang">翻译目标语言</string>
     <string name="settings_about">关于</string>
     <string name="settings_version">版本</string>
-    <string name="settings_engine_version">Chromium 内核</string>
+    <string name="settings_engine_version">Gecko 内核</string>
     <string name="settings_check_update">检查更新</string>
     <string name="settings_licenses">开源许可</string>
     <string name="settings_github_project">GitHub 项目主页</string>
@@ -294,9 +294,11 @@
     <string name="licenses_intro">SwiftFox 基于开源软件构建。感谢以下项目及其贡献者。</string>
     <string name="licenses_app">SwiftFox 自身代码以 Apache License 2.0 开源。</string>
     <string name="licenses_third_party">第三方组件</string>
-    <string name="about_desc">SwiftFox 是一款轻快、安全、为移动端深度优化的 Chromium 浏览器。</string>
-    <string name="about_engine_note">网页渲染由系统 Chromium 内核（Android WebView）提供，随系统或应用商店独立更新，始终使用最新的 Chromium 版本。</string>
+    <string name="about_desc">SwiftFox 是一款轻快、安全、为移动端深度优化的浏览器，内置 GeckoView 内核。</string>
+    <string name="about_engine_note">网页由 APK 内置的 GeckoView（Mozilla Gecko 162）渲染，无需依赖系统 WebView，也不受设备厂商内核版本影响。</string>
     <string name="about_github_desc">源码、问题反馈与版本发布均在 GitHub。</string>
+    <string name="leave_title">离开此页面？</string>
+    <string name="leave_message">当前页面可能包含未保存的内容。</string>
 
     <!-- 其他 -->
     <string name="toast_url_copied">链接已复制</string>

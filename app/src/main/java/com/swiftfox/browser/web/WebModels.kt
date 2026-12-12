@@ -1,11 +1,6 @@
 package com.swiftfox.browser.web
 
-import android.graphics.Bitmap
 import android.net.Uri
-import android.view.View
-import android.webkit.GeolocationPermissions
-import android.webkit.PermissionRequest
-import android.webkit.ValueCallback
 import com.swiftfox.browser.security.Risk
 
 data class LoginForm(
@@ -32,6 +27,7 @@ data class DownloadRequest(
     val contentLength: Long
 )
 
+/** 浏览器 UI 事件回调：由标签页（内置 Gecko 内核）触发，Activity 消费。 */
 interface BrowserHost {
     fun onProgress(tab: BrowserTab, progress: Int) {}
     fun onTitle(tab: BrowserTab, title: String) {}
@@ -49,10 +45,18 @@ interface BrowserHost {
     fun onNetwork(tab: BrowserTab, url: String) {}
     fun onPageError(tab: BrowserTab, description: String, isSsl: Boolean) {}
     fun onRendererGone(tab: BrowserTab) {}
-    fun onFileChooser(tab: BrowserTab, callback: ValueCallback<Array<Uri>>) {}
-    fun onPermissionRequest(tab: BrowserTab, request: PermissionRequest) {}
-    fun onGeolocationPrompt(tab: BrowserTab, origin: String, callback: GeolocationPermissions.Callback) {}
-    fun onShowFullscreen(tab: BrowserTab, view: View, callback: android.webkit.WebChromeClient.CustomViewCallback) {}
-    fun onHideFullscreen(tab: BrowserTab) {}
-    fun onFavicon(tab: BrowserTab, icon: Bitmap?) {}
+    fun onFullscreen(tab: BrowserTab, enter: Boolean) {}
+
+    fun onFileChooser(
+        tab: BrowserTab,
+        mimeTypes: Array<String>,
+        multiple: Boolean,
+        onResult: (List<Uri>) -> Unit
+    ) {
+        onResult(emptyList())
+    }
+
+    fun requestAndroidPermissions(permissions: Array<String>, onResult: (Boolean) -> Unit) {
+        onResult(false)
+    }
 }

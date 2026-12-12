@@ -1,50 +1,57 @@
 package com.swiftfox.browser.web
 
-import android.annotation.SuppressLint
+import android.Manifest
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Color
 import android.net.Uri
-import android.os.Message
-import android.util.Base64
-import android.view.View
-import android.webkit.CookieManager
-import android.webkit.DownloadListener
-import android.webkit.GeolocationPermissions
-import android.webkit.JsResult
-import android.webkit.PermissionRequest
-import android.webkit.RenderProcessGoneDetail
-import android.webkit.SslErrorHandler
-import android.webkit.ValueCallback
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import androidx.core.content.ContextCompat
-import androidx.webkit.WebSettingsCompat
-import androidx.webkit.WebViewFeature
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.swiftfox.browser.R
 import com.swiftfox.browser.Settings
+import com.swiftfox.browser.download.StreamSaver
 import com.swiftfox.browser.security.Risk
+import org.json.JSONArray
+import org.json.JSONObject
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.WebRequestError
+import org.mozilla.geckoview.WebResponse
 import java.net.URLEncoder
 import java.util.Locale
 
+/**
+ * 单个标签页：由内置 GeckoView（Gecko 引擎）渲染。
+ * 页面 JS 能力通过内置 WebExtension 桥接（见 Bridge/content.js）。
+ */
 class BrowserTab(
     val id: Long,
     private val context: Context,
     private val host: BrowserHost
 ) {
-    val webView: WebView = WebView(context)
-    private val defaultUa: String = webView.settings.userAgentString ?: ""
-    private var bridgeReady = false
-    private var pageReady = false
+    val view: GeckoView = GeckoView(context)
+    val session: GeckoSession = GeckoSession(
+        GeckoSessionSettings.Builder()
+            .allowJavascript(Settings.javascript)
+            .suspendMediaWhenInactive(true)
+            .userAgentMode(userAgentMode())
+            .viewportMode(viewportMode())
+            .displayMode(GeckoSessionSettings.DISPLAY_MODE_BROWSER)
+            .useTrackingProtection(true)
+            .build()
+    )
+
+    private var canBack = false
+    private var canForward = false
+    private var progress = 0
 
     var title: String = ""
     var url: String = ""
@@ -55,64 +62,46 @@ class BrowserTab(
     var autofillPrompted: Boolean = false
     var desktopApplied: Boolean = Settings.desktopMode
 
-    fun applyRuntimeSettings() {
-        val s = webView.settings
-        try {
-            s.javaScriptEnabled = Settings.javascript
-            s.domStorageEnabled = true
-            s.databaseEnabled = true
-            s.loadsImagesAutomatically = Settings.loadImages
-            s.blockNetworkImage = !Settings.loadImages
-            s.textZoom = Settings.zoom
-            s.mediaPlaybackRequiresUserGesture = !Settings.autoplay
-            s.javaScriptCanOpenWindowsAutomatically = Settings.popups
-            s.setSupportMultipleWindows(true)
-            s.setSupportZoom(true)
-            s.builtInZoomControls = true
-            s.displayZoomControls = false
-            s.useWideViewPort = true
-            s.loadWithOverviewMode = true
-            s.mixedContentMode = if (Settings.compatMode) {
-                WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            } else {
-                WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            }
-            s.cacheMode = WebSettings.LOAD_DEFAULT
-            s.allowFileAccess = true
-            s.allowContentAccess = true
-            s.allowFileAccessFromFileURLs = false
-            s.allowUniversalAccessFromFileURLs = false
-            s.setGeolocationEnabled(true)
-            s.userAgentString = if (Settings.desktopMode) DESKTOP_UA else defaultUa
-            s.setSupportZoom(true)
-            s.minimumFontSize = if (Settings.compatMode) 12 else 0
-            CookieManager.getInstance().setAcceptThirdPartyCookies(webView, !Settings.blockThirdPartyCookies)
+    val userAgent: String
+        get() = try {
+            GeckoSession.getDefaultUserAgent()
         } catch (_: Exception) {
+            ""
         }
-        applyDarkMode()
+
+    fun canGoBack(): Boolean = canBack
+
+    fun canGoForward(): Boolean = canForward
+
+    fun goBack() {
+        if (canBack) session.goBack()
     }
 
-    private fun applyDarkMode() {
-        val dark = Settings.forceDark && Settings.isDark(context)
+    fun goForward() {
+        if (canForward) session.goForward()
+    }
+
+    fun isLoading(): Boolean = progress in 1..99
+
+    fun stopLoading() {
         try {
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-                WebSettingsCompat.setAlgorithmicDarkeningAllowed(webView.settings, dark)
-            } else if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
-                WebSettingsCompat.setForceDark(
-                    webView.settings,
-                    if (dark) WebSettingsCompat.FORCE_DARK_ON else WebSettingsCompat.FORCE_DARK_OFF
-                )
-            }
-        } catch (_: Throwable) {
+            session.stop()
+        } catch (_: Exception) {
         }
+    }
+
+    fun applyRuntimeSettings() {
+        try {
+            session.settings.allowJavascript = Settings.javascript
+            session.settings.userAgentMode = userAgentMode()
+            session.settings.viewportMode = viewportMode()
+        } catch (_: Exception) {
+        }
+        GeckoEngine.applySettings(context)
     }
 
     fun loadInitial(target: String) {
-        if (target.isBlank()) {
-            loadNewTab()
-        } else {
-            navigate(target)
-        }
+        if (target.isBlank()) loadNewTab() else navigate(target)
     }
 
     fun loadNewTab() {
@@ -121,7 +110,7 @@ class BrowserTab(
         title = context.getString(R.string.tab_new_page)
         translated = false
         pageMeta = null
-        webView.loadUrl(newTabUrl(context))
+        loadUrlWithHeaders(newTabUrl(context))
     }
 
     fun navigate(input: String) {
@@ -129,7 +118,8 @@ class BrowserTab(
         if (q.isEmpty()) return
         val target = when {
             q.startsWith("http://") || q.startsWith("https://") ||
-                q.startsWith("file:///android_asset/") || q.startsWith("about:") -> q
+                q.startsWith("resource://") || q.startsWith("about:") ||
+                q.startsWith("data:") -> q
             q.matches(Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://.*")) -> q
             q.contains(" ") -> Settings.searchUrl(q)
             q.contains(".") && !q.startsWith(".") && !q.endsWith(".") -> "https://$q"
@@ -139,298 +129,312 @@ class BrowserTab(
     }
 
     fun loadUrlWithHeaders(target: String) {
-        val headers = HashMap<String, String>()
-        if (Settings.dnt) {
-            headers["DNT"] = "1"
-            headers["Sec-GPC"] = "1"
-        }
         try {
-            webView.loadUrl(target, headers)
+            // Gecko 只允许白名单请求头，DNT/GPC 由内核的 globalPrivacyControl 设置处理
+            session.load(GeckoSession.Loader().uri(target))
         } catch (_: Exception) {
-            webView.loadUrl(target)
         }
     }
 
     fun reload() {
-        if (isNewTab && webView.url == null) {
-            loadNewTab()
-        } else {
-            webView.reload()
+        try {
+            if (isNewTab && url.isBlank()) loadNewTab() else session.reload()
+        } catch (_: Exception) {
         }
     }
 
     fun freeze() {
         try {
-            webView.onPause()
-            webView.evaluateJavascript(
-                "(function(){try{var m=document.querySelectorAll('video,audio');for(var i=0;i<m.length;i++){try{m[i].pause()}catch(e){}}}catch(e){}})()",
-                null
-            )
+            session.setActive(false)
         } catch (_: Exception) {
         }
     }
 
     fun thaw() {
         try {
-            webView.onResume()
+            session.setActive(true)
         } catch (_: Exception) {
         }
     }
 
     fun applyZoom() {
-        try {
-            webView.settings.textZoom = Settings.zoom
-        } catch (_: Exception) {
-        }
+        GeckoEngine.applySettings(context)
     }
 
     fun setDesktopMode(enabled: Boolean) {
         Settings.desktopMode = enabled
         try {
-            webView.settings.userAgentString = if (enabled) DESKTOP_UA else defaultUa
+            session.settings.userAgentMode = userAgentMode()
+            session.settings.viewportMode = viewportMode()
         } catch (_: Exception) {
         }
         desktopApplied = enabled
-        webView.reload()
+        reload()
     }
 
     fun evaluate(script: String, callback: ((String?) -> Unit)? = null) {
-        try {
-            webView.evaluateJavascript(script, callback)
-        } catch (_: Exception) {
-            callback?.invoke(null)
+        Bridge.request(urlForBridge(), "eval", block = { it.put("code", script) }) { reply ->
+            callback?.invoke(Bridge.valueString(reply))
         }
     }
 
-    fun injectPageScripts() {
-        if (!Settings.javascript) return
-        if (!bridgeReady) {
-            readAsset("bridge.js")?.let {
-                webView.evaluateJavascript(it, null)
-                bridgeReady = true
+    fun runJs(code: String, callback: (String?) -> Unit) {
+        Bridge.request(urlForBridge(), "eval", block = { it.put("code", code) }) { reply ->
+            callback(Bridge.valueString(reply))
+        }
+    }
+
+    /** 内容脚本随扩展自动注入，无需手动注入。 */
+    fun injectPageScripts() = Unit
+
+    fun injectPageExtensions() = Unit
+
+    fun requestPageMeta(callback: (PageMeta?) -> Unit) {
+        Bridge.request(urlForBridge(), "meta") { reply ->
+            val value = reply?.opt("value") as? JSONObject
+            if (value == null) {
+                callback(null)
+                return@request
             }
-        }
-    }
-
-    fun injectPageExtensions() {
-        if (!Settings.javascript) return
-        readAsset("page.js")?.let {
-            webView.evaluateJavascript(it, null)
-            pageReady = true
+            callback(
+                PageMeta(
+                    value.optString("domain", ""),
+                    value.optString("title", ""),
+                    value.optBoolean("hasPasswordForm", false),
+                    value.optBoolean("hasDownload", false),
+                    value.optBoolean("hasLogin", false),
+                    value.optString("textSample", "")
+                )
+            )
         }
     }
 
     fun startTranslation(onStarted: (Int) -> Unit) {
-        evaluate("(function(){try{return window.__swiftfoxTranslate?window.__swiftfoxTranslate():'missing'}catch(e){return 'error'}})()") { r ->
-            val value = r?.trim()?.trim('"')
-            val count = value?.toIntOrNull() ?: -1
-            onStarted(count)
+        Bridge.request(urlForBridge(), "translateCollect") { reply ->
+            val count = Bridge.valueInt(reply)
+            if (count <= 0) {
+                onStarted(count)
+                return@request
+            }
+            Bridge.request(urlForBridge(), "translateTexts", timeoutMs = 12000) { reply2 ->
+                val texts = Bridge.valueArray(reply2)
+                if (texts.isNotEmpty()) host.onTranslateTexts(this, texts)
+                onStarted(texts.size)
+            }
         }
     }
 
     fun applyTranslations(translations: List<String>) {
-        val json = org.json.JSONArray(translations).toString()
-        val escaped = org.json.JSONObject.quote(json)
-        evaluate("(function(){try{return window.__swiftfoxApply?window.__swiftfoxApply($escaped):false}catch(e){return false}})()") {
-            translated = it == "true"
+        Bridge.request(urlForBridge(), "translateApply", timeoutMs = 12000, block = { o ->
+            o.put("items", JSONArray(translations))
+        }) { reply ->
+            translated = Bridge.valueBool(reply)
         }
     }
 
     fun restoreOriginal() {
-        evaluate("(function(){try{return window.__swiftfoxRestore?window.__swiftfoxRestore():false}catch(e){return false}})()") {
+        Bridge.request(urlForBridge(), "translateRestore") {
             translated = false
         }
     }
 
     fun hasLoginForm(callback: (Boolean) -> Unit) {
-        evaluate("(function(){try{return window.__swiftfoxHasLoginForm?window.__swiftfoxHasLoginForm():false}catch(e){return false}})()") {
-            callback(it == "true")
+        Bridge.request(urlForBridge(), "hasLogin") { reply ->
+            callback(Bridge.valueBool(reply))
         }
     }
 
     fun autofill(username: String, password: String, callback: (Boolean) -> Unit) {
-        val u = org.json.JSONObject.quote(username)
-        val p = org.json.JSONObject.quote(password)
-        evaluate("(function(){try{return window.__swiftfoxFill?window.__swiftfoxFill($u,$p):false}catch(e){return false}})()") {
-            callback(it == "true")
+        Bridge.request(urlForBridge(), "fill", block = {
+            it.put("username", username)
+            it.put("password", password)
+        }) { reply ->
+            callback(Bridge.valueBool(reply))
         }
     }
 
     fun injectEruda(callback: (Boolean) -> Unit) {
-        val script = readAsset("eruda.min.js")
-        if (script == null) {
-            callback(false)
-            return
-        }
-        val init = "\n;(function(){try{eruda.init({useShadowDom:true});eruda.show();return true}catch(e){return false}})()"
-        webView.evaluateJavascript(script + init) { r ->
-            callback(r == "true")
+        Bridge.request(urlForBridge(), "eruda", timeoutMs = 12000) { reply ->
+            callback(reply?.optBoolean("ok") == true)
         }
     }
 
-    fun runJs(code: String, callback: (String?) -> Unit) {
-        webView.evaluateJavascript("(function(){try{return String(eval(${org.json.JSONObject.quote(code)}))}catch(e){return 'Error: '+e.message}})()", callback)
+    fun find(query: String, forward: Boolean, onResult: (Int, Int) -> Unit) {
+        if (query.isBlank()) {
+            clearFind()
+            onResult(0, 0)
+            return
+        }
+        try {
+            val flags = if (forward) {
+                GeckoSession.FINDER_FIND_FORWARD
+            } else {
+                GeckoSession.FINDER_FIND_BACKWARDS
+            }
+            session.finder.find(query, flags)?.accept({ result ->
+                onResult(result?.current ?: 0, result?.total ?: 0)
+            }, { })
+        } catch (_: Exception) {
+            onResult(0, 0)
+        }
+    }
+
+    fun clearFind() {
+        try {
+            session.finder.clear()
+        } catch (_: Exception) {
+        }
     }
 
     fun destroy() {
         try {
-            webView.stopLoading()
-            webView.loadUrl("about:blank")
-            webView.clearHistory()
-            webView.removeAllViews()
-            webView.destroy()
+            view.releaseSession()
+        } catch (_: Exception) {
+        }
+        try {
+            session.close()
         } catch (_: Exception) {
         }
     }
 
-    private fun readAsset(name: String): String? = try {
-        context.assets.open(name).bufferedReader().use { it.readText() }
-    } catch (_: Exception) {
-        null
+    private fun urlForBridge(): String = if (url.isBlank()) "about:blank" else url
+
+    private fun isNewTabUrl(u: String?): Boolean =
+        u != null && u.contains("/newtab.html")
+
+    private fun ui(block: () -> Unit) {
+        (context as? Activity)?.runOnUiThread(block) ?: block()
     }
 
-    private fun isNewTabUrl(u: String?): Boolean = u != null && u.contains("/newtab.html")
+    private fun promptResult(): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> =
+        GeckoResult()
 
-    private fun handleUrl(u: String): Boolean {
-        if (u.startsWith("http://") || u.startsWith("https://")) return false
-        if (u.startsWith("file:///android_asset/newtab.html")) return false
-        if (u.startsWith("about:")) return false
-        if (u.startsWith("blob:") || u.startsWith("data:")) return true
-        if (u.startsWith("intent:")) {
-            try {
-                val intent = Intent.parseUri(u, Intent.URI_INTENT_SCHEME)
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
-            } catch (_: Exception) {
-            }
-            return true
+    // ---------------- 导航 ----------------
+
+    private val navigationDelegate = object : GeckoSession.NavigationDelegate {
+        override fun onLocationChange(
+            s: GeckoSession,
+            u: String?,
+            perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
+            hasUserGesture: Boolean
+        ) {
+            val target = u ?: return
+            url = target
+            isNewTab = isNewTabUrl(target)
+            if (!isNewTab) host.onUrl(this@BrowserTab, target)
         }
-        val scheme = try {
-            Uri.parse(u).scheme?.lowercase(Locale.ROOT)
+
+        override fun onCanGoBack(s: GeckoSession, value: Boolean) {
+            canBack = value
+            host.onUrl(this@BrowserTab, url)
+        }
+
+        override fun onCanGoForward(s: GeckoSession, value: Boolean) {
+            canForward = value
+        }
+
+        override fun onLoadRequest(
+            s: GeckoSession,
+            request: GeckoSession.NavigationDelegate.LoadRequest
+        ): GeckoResult<AllowOrDeny>? {
+            val target = request.uri
+            if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
+                if (target.startsWith("http")) host.onNewTab(target, this@BrowserTab)
+                return GeckoResult.deny()
+            }
+            if (target.startsWith("http://") || target.startsWith("https://") ||
+                target.startsWith("resource://") || target.startsWith("about:") ||
+                target.startsWith("data:") || target.startsWith("blob:") ||
+                target.startsWith("javascript:")
+            ) {
+                return null
+            }
+            if (target.startsWith("intent:")) {
+                openIntent(target)
+                return GeckoResult.deny()
+            }
+            val scheme = try {
+                Uri.parse(target).scheme?.lowercase(Locale.ROOT)
+            } catch (_: Exception) {
+                null
+            }
+            if (scheme != null) {
+                try {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(target))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } catch (_: ActivityNotFoundException) {
+                } catch (_: Exception) {
+                }
+            }
+            return GeckoResult.deny()
+        }
+
+        override fun onNewSession(s: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
+            if (uri.startsWith("http")) host.onNewTab(uri, this@BrowserTab)
+            val result = GeckoResult<GeckoSession>()
+            result.complete(null)
+            return result
+        }
+
+        override fun onLoadError(
+            s: GeckoSession,
+            uri: String?,
+            error: WebRequestError
+        ): GeckoResult<String>? {
+            val ssl = error.category == WebRequestError.ERROR_CATEGORY_SECURITY
+            host.onPageError(this@BrowserTab, error.code.toString(), ssl)
+            return null
+        }
+    }
+
+    private fun openIntent(target: String) {
+        try {
+            val intent = Intent.parseUri(target, Intent.URI_INTENT_SCHEME)
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
         } catch (_: Exception) {
-            null
         }
-        if (scheme != null && scheme != "javascript") {
-            try {
-                context.startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-                return true
-            } catch (_: ActivityNotFoundException) {
-                return true
-            } catch (_: Exception) {
-                return true
-            }
-        }
-        return true
     }
 
-    private val client = object : WebViewClient() {
-        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            return handleUrl(request.url.toString())
-        }
+    // ---------------- 进度 ----------------
 
-        @Deprecated("Deprecated in Java")
-        override fun shouldOverrideUrlLoading(view: WebView, u: String): Boolean {
-            return handleUrl(u)
-        }
-
-        override fun onPageStarted(view: WebView, u: String, favicon: Bitmap?) {
-            bridgeReady = false
-            pageReady = false
+    private val progressDelegate = object : GeckoSession.ProgressDelegate {
+        override fun onPageStart(s: GeckoSession, u: String) {
+            url = u
+            isNewTab = isNewTabUrl(u)
+            translated = false
             pageMeta = null
             pendingRisk = null
             autofillPrompted = false
-            translated = false
-            url = u
-            isNewTab = isNewTabUrl(u)
-            if (!isNewTab) {
-                host.onPageStarted(this@BrowserTab, u)
-                injectPageScripts()
-            }
+            if (!isNewTab) host.onPageStarted(this@BrowserTab, u)
         }
 
-        override fun onPageFinished(view: WebView, u: String) {
-            url = u
-            if (!isNewTab) {
-                injectPageScripts()
-                injectPageExtensions()
-                host.onPageFinished(this@BrowserTab, u)
-            }
-        }
-
-        override fun doUpdateVisitedHistory(view: WebView, u: String, isReload: Boolean) {
-            if (!u.startsWith("data:")) {
-                url = u
-                isNewTab = isNewTabUrl(u)
-                host.onUrl(this@BrowserTab, u)
-            }
-        }
-
-        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-            if (request.isForMainFrame) {
-                host.onPageError(this@BrowserTab, error.description?.toString() ?: "", false)
-            }
-        }
-
-        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) {
-            handler.cancel()
-            host.onPageError(this@BrowserTab, "SSL", true)
-        }
-
-        override fun onReceivedHttpAuthRequest(
-            view: WebView?,
-            handler: android.webkit.HttpAuthHandler?,
-            hostName: String?,
-            realm: String?
-        ) {
-            handler ?: return
-            val density = context.resources.displayMetrics.density
-            val pad = (18 * density).toInt()
-            val box = android.widget.LinearLayout(context).apply {
-                orientation = android.widget.LinearLayout.VERTICAL
-                setPadding(pad, pad / 2, pad, 0)
-            }
-            val user = android.widget.EditText(context).apply {
-                hint = context.getString(R.string.password_username)
-                setSingleLine()
-            }
-            val pass = android.widget.EditText(context).apply {
-                hint = context.getString(R.string.password_password)
-                setSingleLine()
-                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            }
-            box.addView(user)
-            box.addView(pass)
-            MaterialAlertDialogBuilder(context)
-                .setTitle(hostName ?: realm ?: "Sign in")
-                .setView(box)
-                .setNegativeButton(R.string.common_cancel) { _, _ -> handler.cancel() }
-                .setPositiveButton(R.string.common_ok) { _, _ ->
-                    handler.proceed(user.text.toString(), pass.text.toString())
+        override fun onPageStop(s: GeckoSession, success: Boolean) {
+            progress = 100
+            if (!isNewTab && success) {
+                host.onPageFinished(this@BrowserTab, url)
+                requestPageMeta { meta ->
+                    if (meta != null) {
+                        pageMeta = meta
+                        host.onPageMeta(this@BrowserTab, meta)
+                    }
                 }
-                .setOnCancelListener { handler.cancel() }
-                .show()
+            }
+            host.onProgress(this@BrowserTab, 100)
         }
 
-        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-            val u = request.url.toString()
-            if (u.startsWith("http")) host.onNetwork(this@BrowserTab, u)
-            return null
-        }
-
-        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-            host.onRendererGone(this@BrowserTab)
-            return true
+        override fun onProgressChange(s: GeckoSession, p: Int) {
+            progress = p
+            host.onProgress(this@BrowserTab, p)
         }
     }
 
-    private val chrome = object : WebChromeClient() {
-        override fun onProgressChanged(view: WebView, newProgress: Int) {
-            host.onProgress(this@BrowserTab, newProgress)
-        }
+    // ---------------- 内容 ----------------
 
-        override fun onReceivedTitle(view: WebView, t: String?) {
+    private val contentDelegate = object : GeckoSession.ContentDelegate {
+        override fun onTitleChange(s: GeckoSession, t: String?) {
             if (isNewTab) {
                 title = context.getString(R.string.tab_new_page)
                 return
@@ -441,137 +445,439 @@ class BrowserTab(
             }
         }
 
-        override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
-            host.onFavicon(this@BrowserTab, icon)
+        override fun onExternalResponse(s: GeckoSession, response: WebResponse) {
+            val headers = response.headers
+            val disposition = headers["Content-Disposition"] ?: headers["content-disposition"]
+            val contentType = (headers["Content-Type"] ?: headers["content-type"])?.substringBefore(';')
+            val name = com.swiftfox.browser.download.Storage.fileNameFrom(
+                response.uri,
+                disposition,
+                contentType
+            )
+            val mime = contentType?.takeIf { it.isNotBlank() }
+                ?: com.swiftfox.browser.download.Storage.mimeFromName(name)
+            val length = (headers["Content-Length"] ?: headers["content-length"])?.toLongOrNull() ?: -1L
+            val body = response.body
+            if (body != null) {
+                StreamSaver.save(
+                    context,
+                    response.uri,
+                    name,
+                    mime,
+                    length,
+                    body,
+                    reference = url
+                )
+            } else {
+                host.onDownload(
+                    this@BrowserTab,
+                    DownloadRequest(response.uri, null, disposition, mime, length)
+                )
+            }
         }
 
-        override fun onCreateWindow(
-            view: WebView?,
-            isDialog: Boolean,
-            isUserGesture: Boolean,
-            resultMsg: Message?
-        ): Boolean {
-            val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-            val temp = WebView(context)
-            temp.webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
-                    val u = request.url.toString()
-                    v.post { v.destroy() }
-                    host.onNewTab(u, this@BrowserTab)
-                    return true
+        override fun onFullScreen(s: GeckoSession, fullScreen: Boolean) {
+            host.onFullscreen(this@BrowserTab, fullScreen)
+        }
+
+        override fun onCrash(s: GeckoSession) {
+            host.onRendererGone(this@BrowserTab)
+        }
+
+        override fun onKill(s: GeckoSession) {
+            host.onRendererGone(this@BrowserTab)
+        }
+    }
+
+    // ---------------- 权限 ----------------
+
+    private val permissionDelegate = object : GeckoSession.PermissionDelegate {
+        override fun onContentPermissionRequest(
+            s: GeckoSession,
+            perm: GeckoSession.PermissionDelegate.ContentPermission
+        ): GeckoResult<Int>? {
+            val result = GeckoResult<Int>()
+            when (perm.permission) {
+                GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION -> {
+                    val geolocation = perm
+                    host.requestAndroidPermissions(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                        )
+                    ) { granted ->
+                        if (!granted) {
+                            result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                            return@requestAndroidPermissions
+                        }
+                        MaterialAlertDialogBuilder(context)
+                            .setTitle(R.string.perm_location)
+                            .setNegativeButton(R.string.common_cancel) { _, _ ->
+                                result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                            }
+                            .setPositiveButton(R.string.common_ok) { _, _ ->
+                                result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
+                            }
+                            .setOnCancelListener {
+                                result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                            }
+                            .show()
+                        geolocation.notifyShown()
+                    }
                 }
 
-                override fun onPageStarted(v: WebView, u: String, favicon: Bitmap?) {
-                    v.post { v.destroy() }
-                    if (u.startsWith("http")) host.onNewTab(u, this@BrowserTab)
+                GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE,
+                GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE -> {
+                    result.complete(
+                        if (Settings.autoplay) {
+                            GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                        } else {
+                            GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+                        }
+                    )
+                }
+
+                GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE,
+                GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION,
+                GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS -> {
+                    result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
+                }
+
+                else -> {
+                    result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
                 }
             }
-            transport.webView = temp
-            resultMsg.sendToTarget()
-            return true
+            return result
         }
 
-        override fun onShowFileChooser(
-            view: WebView?,
-            callback: ValueCallback<Array<Uri>>?,
-            fileChooserParams: FileChooserParams?
-        ): Boolean {
-            if (callback == null) return false
-            host.onFileChooser(this@BrowserTab, callback)
-            return true
-        }
-
-        override fun onPermissionRequest(request: PermissionRequest?) {
-            if (request == null) return
-            host.onPermissionRequest(this@BrowserTab, request)
-        }
-
-        override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback?) {
-            if (origin == null || callback == null) return
-            host.onGeolocationPrompt(this@BrowserTab, origin, callback)
-        }
-
-        override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-            if (view != null && callback != null) {
-                host.onShowFullscreen(this@BrowserTab, view, callback)
+        override fun onAndroidPermissionsRequest(
+            s: GeckoSession,
+            permissions: Array<String>?,
+            callback: GeckoSession.PermissionDelegate.Callback
+        ) {
+            if (permissions == null || permissions.isEmpty()) {
+                callback.grant()
+                return
+            }
+            host.requestAndroidPermissions(permissions) { granted ->
+                if (granted) callback.grant() else callback.reject()
             }
         }
 
-        override fun onHideCustomView() {
-            host.onHideFullscreen(this@BrowserTab)
-        }
-
-        override fun onConsoleMessage(message: android.webkit.ConsoleMessage?): Boolean {
-            message ?: return false
-            host.onConsole(this@BrowserTab, message.messageLevel().name, message.message() ?: "")
-            return true
-        }
-
-        override fun onJsAlert(view: WebView?, u: String?, message: String?, result: JsResult?): Boolean {            result ?: return false
-            MaterialAlertDialogBuilder(context)
-                .setMessage(message)
-                .setPositiveButton(R.string.common_ok) { _, _ -> result.confirm() }
-                .setOnCancelListener { result.cancel() }
-                .show()
-            return true
-        }
-
-        override fun onJsConfirm(view: WebView?, u: String?, message: String?, result: JsResult?): Boolean {
-            result ?: return false
-            MaterialAlertDialogBuilder(context)
-                .setMessage(message)
-                .setNegativeButton(R.string.common_cancel) { _, _ -> result.cancel() }
-                .setPositiveButton(R.string.common_ok) { _, _ -> result.confirm() }
-                .setOnCancelListener { result.cancel() }
-                .show()
-            return true
-        }
-
-        override fun onJsPrompt(
-            view: WebView?,
-            u: String?,
-            message: String?,
-            defaultValue: String?,
-            result: android.webkit.JsPromptResult?
-        ): Boolean {
-            result ?: return false
-            val input = android.widget.EditText(context).apply {
-                setText(defaultValue ?: "")
-                setSingleLine()
+        override fun onMediaPermissionRequest(
+            s: GeckoSession,
+            uri: String,
+            video: Array<GeckoSession.PermissionDelegate.MediaSource>?,
+            audio: Array<GeckoSession.PermissionDelegate.MediaSource>?,
+            callback: GeckoSession.PermissionDelegate.MediaCallback
+        ) {
+            val needed = mutableListOf<String>()
+            if (!video.isNullOrEmpty()) needed.add(Manifest.permission.CAMERA)
+            if (!audio.isNullOrEmpty()) needed.add(Manifest.permission.RECORD_AUDIO)
+            val videoSource = video?.firstOrNull()
+            val audioSource = audio?.firstOrNull()
+            host.requestAndroidPermissions(needed.toTypedArray()) { granted ->
+                if (!granted) {
+                    callback.reject()
+                    return@requestAndroidPermissions
+                }
+                MaterialAlertDialogBuilder(context)
+                    .setTitle(
+                        if (!video.isNullOrEmpty()) R.string.perm_camera else R.string.perm_mic
+                    )
+                    .setNegativeButton(R.string.common_cancel) { _, _ -> callback.reject() }
+                    .setPositiveButton(R.string.common_ok) { _, _ ->
+                        callback.grant(videoSource, audioSource)
+                    }
+                    .setOnCancelListener { callback.reject() }
+                    .show()
             }
-            MaterialAlertDialogBuilder(context)
-                .setMessage(message)
-                .setView(input)
-                .setNegativeButton(R.string.common_cancel) { _, _ -> result.cancel() }
-                .setPositiveButton(R.string.common_ok) { _, _ -> result.confirm(input.text.toString()) }
-                .setOnCancelListener { result.cancel() }
-                .show()
-            return true
+        }
+    }
+
+    // ---------------- JS 弹窗 ----------------
+
+    private val promptDelegate = object : GeckoSession.PromptDelegate {
+        override fun onAlertPrompt(
+            s: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.AlertPrompt
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+            val result = promptResult()
+            ui {
+                MaterialAlertDialogBuilder(context)
+                    .setMessage(prompt.message)
+                    .setPositiveButton(R.string.common_ok) { _, _ -> result.complete(prompt.dismiss()) }
+                    .setOnCancelListener { result.complete(prompt.dismiss()) }
+                    .show()
+            }
+            return result
+        }
+
+        override fun onButtonPrompt(
+            s: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.ButtonPrompt
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+            val result = promptResult()
+            ui {
+                MaterialAlertDialogBuilder(context)
+                    .setTitle(prompt.title)
+                    .setMessage(prompt.message)
+                    .setNegativeButton(R.string.common_cancel) { _, _ ->
+                        result.complete(
+                            prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.NEGATIVE)
+                        )
+                    }
+                    .setPositiveButton(R.string.common_ok) { _, _ ->
+                        result.complete(
+                            prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.POSITIVE)
+                        )
+                    }
+                    .setOnCancelListener { result.complete(prompt.dismiss()) }
+                    .show()
+            }
+            return result
+        }
+
+        override fun onTextPrompt(
+            s: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.TextPrompt
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+            val result = promptResult()
+            ui {
+                val input = EditText(context).apply {
+                    setText(prompt.defaultValue ?: "")
+                    setSingleLine()
+                }
+                MaterialAlertDialogBuilder(context)
+                    .setTitle(prompt.title)
+                    .setMessage(prompt.message)
+                    .setView(input)
+                    .setNegativeButton(R.string.common_cancel) { _, _ ->
+                        result.complete(prompt.dismiss())
+                    }
+                    .setPositiveButton(R.string.common_ok) { _, _ ->
+                        result.complete(prompt.confirm(input.text.toString()))
+                    }
+                    .setOnCancelListener { result.complete(prompt.dismiss()) }
+                    .show()
+            }
+            return result
+        }
+
+        override fun onChoicePrompt(
+            s: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.ChoicePrompt
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+            val result = promptResult()
+            ui {
+                val choices = prompt.choices ?: emptyArray()
+                val labels = choices.map { it.label ?: "" }.toTypedArray()
+                if (prompt.type == GeckoSession.PromptDelegate.ChoicePrompt.Type.MULTIPLE) {
+                    val checked = choices.map { it.selected }.toBooleanArray()
+                    MaterialAlertDialogBuilder(context)
+                        .setTitle(prompt.title)
+                        .setMultiChoiceItems(labels, checked) { _, which, value ->
+                            checked[which] = value
+                        }
+                        .setNegativeButton(R.string.common_cancel) { _, _ ->
+                            result.complete(prompt.dismiss())
+                        }
+                        .setPositiveButton(R.string.common_ok) { _, _ ->
+                            val selected = choices.filterIndexed { index, _ -> checked[index] }
+                            result.complete(prompt.confirm(selected.toTypedArray()))
+                        }
+                        .setOnCancelListener { result.complete(prompt.dismiss()) }
+                        .show()
+                } else {
+                    MaterialAlertDialogBuilder(context)
+                        .setTitle(prompt.title)
+                        .setItems(labels) { _, which ->
+                            result.complete(prompt.confirm(choices[which]))
+                        }
+                        .setNegativeButton(R.string.common_cancel) { _, _ ->
+                            result.complete(prompt.dismiss())
+                        }
+                        .setOnCancelListener { result.complete(prompt.dismiss()) }
+                        .show()
+                }
+            }
+            return result
+        }
+
+        override fun onColorPrompt(
+            s: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.ColorPrompt
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+            val result = promptResult()
+            ui {
+                val input = EditText(context).apply {
+                    setText(prompt.defaultValue ?: "")
+                    setSingleLine()
+                }
+                MaterialAlertDialogBuilder(context)
+                    .setTitle(prompt.title)
+                    .setView(input)
+                    .setNegativeButton(R.string.common_cancel) { _, _ ->
+                        result.complete(prompt.dismiss())
+                    }
+                    .setPositiveButton(R.string.common_ok) { _, _ ->
+                        result.complete(prompt.confirm(input.text.toString()))
+                    }
+                    .setOnCancelListener { result.complete(prompt.dismiss()) }
+                    .show()
+            }
+            return result
+        }
+
+        override fun onDateTimePrompt(
+            s: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.DateTimePrompt
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+            val result = promptResult()
+            ui {
+                val input = EditText(context).apply {
+                    setText(prompt.defaultValue ?: "")
+                    setSingleLine()
+                }
+                MaterialAlertDialogBuilder(context)
+                    .setTitle(prompt.title)
+                    .setView(input)
+                    .setNegativeButton(R.string.common_cancel) { _, _ ->
+                        result.complete(prompt.dismiss())
+                    }
+                    .setPositiveButton(R.string.common_ok) { _, _ ->
+                        result.complete(prompt.confirm(input.text.toString()))
+                    }
+                    .setOnCancelListener { result.complete(prompt.dismiss()) }
+                    .show()
+            }
+            return result
+        }
+
+        override fun onAuthPrompt(
+            s: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.AuthPrompt
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+            val result = promptResult()
+            ui {
+                val box = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(48, 24, 48, 0)
+                }
+                val user = EditText(context).apply {
+                    hint = context.getString(R.string.password_username)
+                    setText(prompt.authOptions.username ?: "")
+                    setSingleLine()
+                }
+                val pass = EditText(context).apply {
+                    hint = context.getString(R.string.password_password)
+                    setSingleLine()
+                    inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                        android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                }
+                box.addView(user)
+                box.addView(pass)
+                MaterialAlertDialogBuilder(context)
+                    .setTitle((prompt.title ?: "").ifBlank { prompt.authOptions.uri ?: "" })
+                    .setView(box)
+                    .setNegativeButton(R.string.common_cancel) { _, _ ->
+                        result.complete(prompt.dismiss())
+                    }
+                    .setPositiveButton(R.string.common_ok) { _, _ ->
+                        result.complete(
+                            prompt.confirm(user.text.toString(), pass.text.toString())
+                        )
+                    }
+                    .setOnCancelListener { result.complete(prompt.dismiss()) }
+                    .show()
+            }
+            return result
+        }
+
+        override fun onFilePrompt(
+            s: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.FilePrompt
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+            val result = promptResult()
+            val multiple = prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE
+            val types = prompt.mimeTypes ?: emptyArray()
+            host.onFileChooser(this@BrowserTab, types, multiple) { uris ->
+                if (uris.isEmpty()) {
+                    result.complete(prompt.dismiss())
+                } else {
+                    result.complete(prompt.confirm(context, uris.toTypedArray()))
+                }
+            }
+            return result
+        }
+
+        override fun onPopupPrompt(
+            s: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.PopupPrompt
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+            val result = promptResult()
+            result.complete(
+                prompt.confirm(
+                    if (Settings.popups) AllowOrDeny.ALLOW else AllowOrDeny.DENY
+                )
+            )
+            return result
+        }
+
+        override fun onBeforeUnloadPrompt(
+            s: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.BeforeUnloadPrompt
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+            val result = promptResult()
+            ui {
+                MaterialAlertDialogBuilder(context)
+                    .setTitle(R.string.leave_title)
+                    .setMessage(R.string.leave_message)
+                    .setNegativeButton(R.string.common_cancel) { _, _ ->
+                        result.complete(prompt.confirm(AllowOrDeny.DENY))
+                    }
+                    .setPositiveButton(R.string.common_ok) { _, _ ->
+                        result.complete(prompt.confirm(AllowOrDeny.ALLOW))
+                    }
+                    .setOnCancelListener { result.complete(prompt.confirm(AllowOrDeny.DENY)) }
+                    .show()
+            }
+            return result
         }
     }
 
     init {
-        webView.layoutParams = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
+        view.layoutParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
         )
-        webView.setBackgroundColor(ContextCompat.getColor(context, R.color.background))
-        webView.isVerticalScrollBarEnabled = false
-        webView.isHorizontalScrollBarEnabled = false
-        applyRuntimeSettings()
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, !Settings.blockThirdPartyCookies)
-        webView.addJavascriptInterface(PageBridge(this, host), "SwiftFoxNative")
-        webView.webViewClient = client
-        webView.webChromeClient = chrome
-        webView.setDownloadListener(DownloadListener { u, ua, cd, mime, len ->
-            if (u.startsWith("blob:") || u.startsWith("data:")) return@DownloadListener
-            host.onDownload(this, DownloadRequest(u, ua, cd, mime, len))
-        })
+        view.setBackgroundColor(ContextCompat.getColor(context, R.color.background))
+        session.open(GeckoEngine.runtime(context))
+        session.navigationDelegate = navigationDelegate
+        session.progressDelegate = progressDelegate
+        session.contentDelegate = contentDelegate
+        session.permissionDelegate = permissionDelegate
+        session.promptDelegate = promptDelegate
+        view.setSession(session)
     }
 
     companion object {
         const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+        private fun userAgentMode(): Int =
+            if (Settings.desktopMode) {
+                GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+            } else {
+                GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+            }
+
+        private fun viewportMode(): Int =
+            if (Settings.desktopMode) {
+                GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+            } else {
+                GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+            }
 
         fun newTabUrl(context: Context): String {
             val lang = context.resources.configuration.locales[0].language
@@ -582,9 +888,10 @@ class BrowserTab(
                 2 -> "dark"
                 else -> if (dark) "dark" else "light"
             }
-            val engine = URLEncoder.encode(Settings.engineTemplate(), "UTF-8").replace("+", "%20")
-            val name = URLEncoder.encode(Settings.engineName(context), "UTF-8").replace("+", "%20")
-            return "file:///android_asset/newtab.html?lang=$langParam&theme=$theme&engine=$engine&engineName=$name"
+            val engine = URLEncoder.encode(Settings.engineTemplate(), "UTF-8")
+            val name = URLEncoder.encode(Settings.engineName(context), "UTF-8")
+            return "resource://android/assets/newtab.html?lang=$langParam&theme=$theme" +
+                "&engine=$engine&engineName=$name"
         }
     }
 }

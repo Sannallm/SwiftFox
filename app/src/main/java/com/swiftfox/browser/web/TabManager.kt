@@ -32,14 +32,14 @@ class TabManager(
         }
         old?.let {
             it.freeze()
-            container.removeView(it.webView)
+            container.removeView(it.view)
         }
         container.removeAllViews()
-        if (tab.webView.parent == null) {
-            container.addView(tab.webView)
+        if (tab.view.parent == null) {
+            container.addView(tab.view)
         }
         tab.thaw()
-        tab.webView.requestFocus()
+        tab.view.requestFocus()
         active = tab
     }
 
@@ -48,7 +48,7 @@ class TabManager(
         if (index < 0) return active
         tabs.remove(tab)
         if (active === tab) {
-            container.removeView(tab.webView)
+            container.removeView(tab.view)
             active = null
             val next = tabs.getOrNull(index) ?: tabs.lastOrNull()
             if (next != null) select(next)
@@ -59,7 +59,7 @@ class TabManager(
 
     fun closeAll() {
         tabs.forEach {
-            container.removeView(it.webView)
+            container.removeView(it.view)
             it.destroy()
         }
         tabs.clear()

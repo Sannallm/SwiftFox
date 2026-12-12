@@ -7,9 +7,6 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.CookieManager
-import android.webkit.WebStorage
-import android.webkit.WebView
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -17,7 +14,6 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.documentfile.provider.DocumentFile
-import androidx.webkit.WebViewCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.swiftfox.browser.BuildConfig
 import com.swiftfox.browser.MainActivity
@@ -29,6 +25,8 @@ import com.swiftfox.browser.databinding.ActivitySettingsBinding
 import com.swiftfox.browser.databinding.ItemSettingBinding
 import com.swiftfox.browser.security.Vault
 import com.swiftfox.browser.web.BrowserSession
+import com.swiftfox.browser.web.GeckoEngine
+import org.mozilla.geckoview.StorageController
 
 class SettingsActivity : AppCompatActivity() {
 
@@ -189,7 +187,7 @@ class SettingsActivity : AppCompatActivity() {
             Settings.devtools
         ) {
             Settings.devtools = it
-            WebView.setWebContentsDebuggingEnabled(it)
+            GeckoEngine.applySettings(this)
         }
         addValue(
             Icons.TRANSLATE,
@@ -384,10 +382,10 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun engineVersion(): String {
         return try {
-            val pkg = WebViewCompat.getCurrentWebViewPackage(this)
-            pkg?.versionName ?: "Android WebView"
+            val short = BuildConfig.GECKO_VERSION.split('.').take(2).joinToString(".")
+            "GeckoView $short"
         } catch (_: Exception) {
-            "Android WebView"
+            "GeckoView"
         }
     }
 
@@ -598,9 +596,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun clearCache() {
         try {
-            val wv = WebView(this)
-            wv.clearCache(true)
-            wv.destroy()
+            GeckoEngine.clearData(this, StorageController.ClearFlags.ALL_CACHES)
             cacheDir?.listFiles()?.forEach { it.deleteRecursively() }
         } catch (_: Exception) {
         }
@@ -608,9 +604,12 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun clearCookies() {
         try {
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
-            WebStorage.getInstance().deleteAllData()
+            GeckoEngine.clearData(
+                this,
+                StorageController.ClearFlags.COOKIES or
+                    StorageController.ClearFlags.DOM_STORAGES or
+                    StorageController.ClearFlags.SITE_DATA
+            )
         } catch (_: Exception) {
         }
     }

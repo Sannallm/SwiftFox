@@ -18,12 +18,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
-import android.webkit.CookieManager
-import android.webkit.GeolocationPermissions
-import android.webkit.PermissionRequest
-import android.webkit.ValueCallback
-import android.webkit.WebChromeClient
-import android.webkit.WebView
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -65,6 +59,7 @@ import com.swiftfox.browser.ui.toast
 import com.swiftfox.browser.web.BrowserHost
 import com.swiftfox.browser.web.BrowserSession
 import com.swiftfox.browser.web.BrowserTab
+import com.swiftfox.browser.web.Bridge
 import com.swiftfox.browser.web.DownloadRequest
 import com.swiftfox.browser.web.LoginForm
 import com.swiftfox.browser.web.PageMeta
@@ -79,24 +74,28 @@ class MainActivity : AppCompatActivity(), BrowserHost {
     private lateinit var tabManager: TabManager
     private var warnedHosts = HashSet<String>()
     private val translateTargets = HashMap<Long, String>()
-    private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
-    private var fullscreenView: View? = null
-    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
-    private var pendingMediaRequest: PermissionRequest? = null
-    private var pendingGeo: Pair<String, GeolocationPermissions.Callback>? = null
+    private var pendingFileCallback: ((List<Uri>) -> Unit)? = null
     private var errorView: View? = null
     private var appliedDesktop = false
-    private var grantedPermissionHosts = HashSet<String>()
-    private var pendingDownloadAfterPermission: (() -> Unit)? = null
+    private var pendingPermissionResult: ((Boolean) -> Unit)? = null
 
     private val filePicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val callback = pendingFileCallback
         pendingFileCallback = null
         if (callback == null) return@registerForActivityResult
         if (result.resultCode == Activity.RESULT_OK) {
-            callback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data))
+            val data = result.data
+            val uris = mutableListOf<Uri>()
+            val clip = data?.clipData
+            if (clip != null) {
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                }
+            }
+            data?.data?.let { if (uris.isEmpty()) uris.add(it) }
+            callback(uris)
         } else {
-            callback.onReceiveValue(null)
+            callback(emptyList())
         }
     }
 
@@ -122,24 +121,25 @@ class MainActivity : AppCompatActivity(), BrowserHost {
                 syncFromActive()
             }
         }
+        Bridge.onEvent = { event -> handleBridgeEvent(event) }
         appliedDesktop = Settings.desktopMode
 
-        binding.btnBack.setOnClickListener { val t = tabManager.active; if (t?.webView?.canGoBack() == true) t.webView.goBack() }
-        binding.btnForward.setOnClickListener { val t = tabManager.active; if (t?.webView?.canGoForward() == true) t.webView.goForward() }
+        binding.btnBack.setOnClickListener { tabManager.active?.goBack() }
+        binding.btnForward.setOnClickListener { tabManager.active?.goForward() }
         binding.btnHome.setOnClickListener { openNewTab("") }
         binding.btnTabs.setOnClickListener { startActivity(Intent(this, TabsActivity::class.java)) }
         binding.btnMenu.setOnClickListener { showMenu() }
         binding.btnReload.setOnClickListener {
             val t = tabManager.active ?: return@setOnClickListener
-            if (t.webView.progress in 1..99) t.webView.stopLoading() else t.reload()
+            if (t.isLoading()) t.stopLoading() else t.reload()
         }
 
         setupAddressBar()
 
         onBackPressedDispatcher.addCallback(this) {
             val tab = tabManager.active
-            if (tab != null && tab.webView.canGoBack()) {
-                tab.webView.goBack()
+            if (tab != null && tab.canGoBack()) {
+                tab.goBack()
             } else if (tab != null && tabManager.tabs.size > 1) {
                 tabManager.close(tab)
                 syncFromActive()
@@ -167,7 +167,7 @@ class MainActivity : AppCompatActivity(), BrowserHost {
             val tab = tabManager.active
             if (hasFocus) {
                 tab?.let {
-                    it.webView.clearFocus()
+                    it.view.clearFocus()
                     it.evaluate(
                         "(function(){try{if(document.activeElement&&document.activeElement.blur){document.activeElement.blur()}}catch(e){}})()"
                     )
@@ -252,8 +252,8 @@ class MainActivity : AppCompatActivity(), BrowserHost {
     }
 
     private fun updateNav(tab: BrowserTab) {
-        val canBack = tab.webView.canGoBack()
-        val canForward = tab.webView.canGoForward()
+        val canBack = tab.canGoBack()
+        val canForward = tab.canGoForward()
         binding.btnBack.alpha = if (canBack) 1f else 0.3f
         binding.btnForward.alpha = if (canForward) 1f else 0.3f
     }
@@ -353,8 +353,48 @@ class MainActivity : AppCompatActivity(), BrowserHost {
             BrowserSession.manager = null
             BrowserSession.onRefresh = null
         }
+        Bridge.onEvent = null
         tabManager.closeAll()
         super.onDestroy()
+    }
+
+    private fun handleBridgeEvent(event: JSONObject) {
+        val url = event.optString("url", "")
+        val tab = tabManager.tabs.firstOrNull { it.url == url }
+            ?: tabManager.tabs.firstOrNull { it.url.isNotBlank() && it.url == url.substringBefore('#') }
+            ?: tabManager.active
+            ?: return
+        when (event.optString("kind")) {
+            "console" -> onConsole(tab, event.optString("level"), event.optString("message"))
+            "loginForm" -> {
+                val formUrl = event.optString("url", "")
+                if (formUrl.startsWith("http")) {
+                    onLoginForm(
+                        tab,
+                        LoginForm(
+                            event.optString("domain"),
+                            event.optString("username"),
+                            event.optString("password"),
+                            formUrl
+                        )
+                    )
+                }
+            }
+            "blob" -> {
+                val data = event.optString("data", "")
+                if (data.isNotEmpty()) {
+                    try {
+                        onBlobDownload(
+                            tab,
+                            event.optString("name"),
+                            event.optString("mime"),
+                            android.util.Base64.decode(data, android.util.Base64.DEFAULT)
+                        )
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -442,7 +482,7 @@ class MainActivity : AppCompatActivity(), BrowserHost {
             mime,
             referer = tab.url,
             userAgent = request.userAgent ?: BrowserTab.DESKTOP_UA,
-            cookie = CookieManager.getInstance().getCookie(request.url)
+            cookie = null
         )
         DownloadStore.add(task)
         DownloadService.enqueue(this, task.id)
@@ -533,129 +573,71 @@ class MainActivity : AppCompatActivity(), BrowserHost {
         toast("页面渲染进程已重新启动")
     }
 
-    override fun onFileChooser(tab: BrowserTab, callback: ValueCallback<Array<Uri>>) {
-        pendingFileCallback?.onReceiveValue(null)
-        pendingFileCallback = callback
+    override fun onFileChooser(
+        tab: BrowserTab,
+        mimeTypes: Array<String>,
+        multiple: Boolean,
+        onResult: (List<Uri>) -> Unit
+    ) {
+        pendingFileCallback?.invoke(emptyList())
+        pendingFileCallback = onResult
+        val type = when {
+            mimeTypes.isEmpty() -> "*/*"
+            mimeTypes.size == 1 -> mimeTypes[0]
+            else -> "*/*"
+        }
         val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-            type = "*/*"
+            this.type = type
             addCategory(Intent.CATEGORY_OPENABLE)
-            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
         }
         try {
             filePicker.launch(Intent.createChooser(intent, getString(R.string.download_open)))
         } catch (_: Exception) {
             pendingFileCallback = null
-            callback.onReceiveValue(null)
+            onResult(emptyList())
         }
     }
 
-    override fun onPermissionRequest(tab: BrowserTab, request: PermissionRequest) {
-        val host = Uri.parse(request.origin.toString()).host ?: ""
-        if (grantedPermissionHosts.contains(host)) {
-            request.grant(request.resources)
-            return
+    override fun onFullscreen(tab: BrowserTab, enter: Boolean) {
+        val decor = window.decorView as FrameLayout
+        val controller = WindowCompat.getInsetsController(window, decor)
+        binding.topBar.visibility = if (enter) View.GONE else View.VISIBLE
+        binding.progressBar.visibility = View.INVISIBLE
+        binding.bottomBar.visibility = if (enter) View.GONE else View.VISIBLE
+        if (enter) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
-        val needed = mutableListOf<String>()
-        if (request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) needed.add(Manifest.permission.CAMERA)
-        if (request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) needed.add(Manifest.permission.RECORD_AUDIO)
-        val missing = needed.filter {
+    }
+
+    override fun requestAndroidPermissions(
+        permissions: Array<String>,
+        onResult: (Boolean) -> Unit
+    ) {
+        val missing = permissions.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
-        pendingMediaRequest = request
-        if (missing.isNotEmpty()) {
-            requestPermissions(missing.toTypedArray(), 500)
-        } else {
-            MaterialAlertDialogBuilder(this)
-                .setTitle(getString(R.string.perm_camera))
-                .setMessage(getString(R.string.perm_camera))
-                .setNegativeButton(R.string.common_cancel) { _, _ ->
-                    pendingMediaRequest = null
-                    request.deny()
-                }
-                .setPositiveButton(R.string.common_ok) { _, _ ->
-                    grantedPermissionHosts.add(host)
-                    pendingMediaRequest = null
-                    request.grant(request.resources)
-                }
-                .show()
-        }
-    }
-
-    override fun onGeolocationPrompt(tab: BrowserTab, origin: String, callback: GeolocationPermissions.Callback) {
-        val host = Uri.parse(origin).host ?: origin
-        if (grantedPermissionHosts.contains("geo:$host")) {
-            callback.invoke(origin, true, false)
+        if (missing.isEmpty()) {
+            onResult(true)
             return
         }
-        pendingGeo = origin to callback
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            MaterialAlertDialogBuilder(this)
-                .setTitle(getString(R.string.perm_location))
-                .setNegativeButton(R.string.common_cancel) { _, _ ->
-                    pendingGeo?.second?.invoke(origin, false, false)
-                    pendingGeo = null
-                }
-                .setPositiveButton(R.string.common_ok) { _, _ ->
-                    grantedPermissionHosts.add("geo:$host")
-                    pendingGeo?.second?.invoke(origin, true, false)
-                    pendingGeo = null
-                }
-                .show()
-        } else {
-            requestPermissions(
-                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
-                501
-            )
-        }
-    }
-
-    override fun onShowFullscreen(tab: BrowserTab, view: View, callback: WebChromeClient.CustomViewCallback) {
-        if (fullscreenView != null) return
-        fullscreenView = view
-        fullscreenCallback = callback
-        val decor = window.decorView as FrameLayout
-        decor.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        binding.root.visibility = View.GONE
-        WindowCompat.getInsetsController(window, decor).hide(WindowInsetsCompat.Type.systemBars())
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-    }
-
-    override fun onHideFullscreen(tab: BrowserTab) {
-        val view = fullscreenView ?: return
-        fullscreenView = null
-        (window.decorView as FrameLayout).removeView(view)
-        binding.root.visibility = View.VISIBLE
-        WindowCompat.getInsetsController(window, window.decorView)
-            .show(WindowInsetsCompat.Type.systemBars())
-        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        fullscreenCallback?.onCustomViewHidden()
-        fullscreenCallback = null
+        pendingPermissionResult?.invoke(false)
+        pendingPermissionResult = onResult
+        requestPermissions(missing.toTypedArray(), 600)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        val granted = grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }
-        when (requestCode) {
-            500 -> {
-                val request = pendingMediaRequest
-                pendingMediaRequest = null
-                if (request == null) return
-                if (granted) {
-                    grantedPermissionHosts.add(Uri.parse(request.origin.toString()).host ?: "")
-                    request.grant(request.resources)
-                } else {
-                    request.deny()
-                }
-            }
-            501 -> {
-                val geo = pendingGeo
-                pendingGeo = null
-                if (geo != null) {
-                    geo.second.invoke(geo.first, granted, false)
-                }
-            }
+        if (requestCode == 600) {
+            val callback = pendingPermissionResult
+            pendingPermissionResult = null
+            val granted = grantResults.isNotEmpty() &&
+                grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+            callback?.invoke(granted)
         }
     }
 
@@ -1027,6 +1009,22 @@ class MainActivity : AppCompatActivity(), BrowserHost {
         }
         layout.addView(input)
         layout.addView(result)
+        var lastQuery = ""
+        fun search(text: String, forward: Boolean) {
+            lastQuery = text
+            if (text.isBlank()) {
+                tab.clearFind()
+                result.text = ""
+                return
+            }
+            tab.find(text, forward) { active, total ->
+                result.text = if (total == 0) {
+                    getString(R.string.find_no_result)
+                } else {
+                    getString(R.string.find_result, active, total)
+                }
+            }
+        }
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.menu_find)
             .setView(layout)
@@ -1036,26 +1034,22 @@ class MainActivity : AppCompatActivity(), BrowserHost {
             .create()
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                tab.webView.findNext(true)
+                search(lastQuery, true)
             }
             dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                tab.webView.findNext(false)
+                search(lastQuery, false)
             }
-        }
-        tab.webView.setFindListener { active, total, _ ->
-            result.text = if (total == 0) getString(R.string.find_no_result)
-            else getString(R.string.find_result, active, total)
         }
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                tab.webView.findAllAsync(s?.toString() ?: "")
+                search(s?.toString() ?: "", true)
             }
+
             override fun afterTextChanged(s: Editable?) {}
         })
         dialog.setOnDismissListener {
-            tab.webView.clearMatches()
-            tab.webView.setFindListener(null)
+            tab.clearFind()
         }
         dialog.show()
         input.requestFocus()

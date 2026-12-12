@@ -6,7 +6,7 @@ SwiftFox source code is licensed under the Apache License, Version 2.0.
 
 本项目使用了以下开源软件 / This product includes the following open source software:
 
-1. AndroidX Core, AppCompat, Activity, RecyclerView, ConstraintLayout, DocumentFile, WebKit
+1. AndroidX Core, AppCompat, Activity, RecyclerView, ConstraintLayout, DocumentFile
    Copyright (C) The Android Open Source Project
    License: Apache License 2.0
    https://developer.android.com/jetpack/androidx
@@ -31,11 +31,13 @@ SwiftFox source code is licensed under the Apache License, Version 2.0.
    License: MIT
    https://github.com/liriliri/eruda
 
-6. Chromium / Android System WebView
-   Copyright (C) The Chromium Authors
-   License: BSD 3-Clause and additional notices
-   https://www.chromium.org
-   SwiftFox 通过系统 Chromium WebView 提供网页渲染，不打包或修改 Chromium 二进制。
+6. GeckoView / Gecko (Mozilla Firefox 内核)
+   Copyright (C) Mozilla Foundation and contributors
+   License: Mozilla Public License 2.0
+   https://wiki.mozilla.org/GeckoView
+   https://www.mozilla.org/MPL/2.0/
+   SwiftFox 将 GeckoView 二进制（libxul 等）随 APK 一并分发，未修改其源代码；
+   GeckoView 对应源码可从 https://hg.mozilla.org/releases/mozilla-release/ 获取。
 
 7. Android Open Source Project (系统组件)
    Copyright (C) The Android Open Source Project

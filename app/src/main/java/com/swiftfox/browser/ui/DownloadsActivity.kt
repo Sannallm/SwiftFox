@@ -218,8 +218,13 @@ class DownloadsActivity : AppCompatActivity() {
                 b.dlAction1.setText("")
                 when (task.status) {
                     DownloadStore.STATUS_RUNNING, DownloadStore.STATUS_QUEUED -> {
-                        b.dlAction1.setIcon(Icons.PAUSE)
-                        b.dlAction1.setOnClickListener { pause(task) }
+                        if (task.streamed) {
+                            b.dlAction1.setIcon(Icons.CANCEL)
+                            b.dlAction1.setOnClickListener { cancel(task) }
+                        } else {
+                            b.dlAction1.setIcon(Icons.PAUSE)
+                            b.dlAction1.setOnClickListener { pause(task) }
+                        }
                     }
                     DownloadStore.STATUS_PAUSED -> {
                         b.dlAction1.setIcon(Icons.PLAY)

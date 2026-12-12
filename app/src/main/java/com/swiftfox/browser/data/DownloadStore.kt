@@ -111,7 +111,8 @@ object DownloadStore {
                     finalUri = o.optString("finalUri", null),
                     error = o.optString("error", null),
                     createdAt = o.optLong("createdAt", System.currentTimeMillis()),
-                    autoInstall = o.optBoolean("autoInstall", false)
+                    autoInstall = o.optBoolean("autoInstall", false),
+                    streamed = o.optBoolean("streamed", false)
                 )
                 t.status = when (o.optInt("status", STATUS_QUEUED)) {
                     STATUS_RUNNING, STATUS_QUEUED -> if (t.downloadedBytes > 0) STATUS_PAUSED else STATUS_QUEUED
@@ -146,6 +147,7 @@ object DownloadStore {
                     put("error", t.error)
                     put("createdAt", t.createdAt)
                     put("autoInstall", t.autoInstall)
+                    put("streamed", t.streamed)
                 })
             }
             f.writeText(arr.toString())
@@ -169,7 +171,9 @@ data class DownloadTask(
     var finalUri: String? = null,
     var error: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
-    val autoInstall: Boolean = false
+    val autoInstall: Boolean = false,
+    /** 由内核响应流直接写入，无法暂停续传。 */
+    val streamed: Boolean = false
 ) {
     var speed: Long = 0
     val progress: Int

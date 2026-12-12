@@ -19,6 +19,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
 
 class DownloadService : Service() {
 
@@ -27,12 +29,24 @@ class DownloadService : Service() {
         const val ACTION_PAUSE = "com.swiftfox.browser.download.PAUSE"
         const val ACTION_RESUME = "com.swiftfox.browser.download.RESUME"
         const val ACTION_CANCEL = "com.swiftfox.browser.download.CANCEL"
+        const val ACTION_STREAM = "com.swiftfox.browser.download.STREAM"
         const val EXTRA_ID = "task_id"
         const val ACTION_UPDATE = "com.swiftfox.browser.DOWNLOAD_UPDATE"
+
+        private val streamMap = ConcurrentHashMap<String, InputStream>()
 
         fun enqueue(context: Context, taskId: String) {
             val intent = Intent(context, DownloadService::class.java).apply {
                 action = ACTION_START
+                putExtra(EXTRA_ID, taskId)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun enqueueStream(context: Context, taskId: String, stream: InputStream) {
+            streamMap[taskId] = stream
+            val intent = Intent(context, DownloadService::class.java).apply {
+                action = ACTION_STREAM
                 putExtra(EXTRA_ID, taskId)
             }
             ContextCompat.startForegroundService(context, intent)
@@ -51,6 +65,12 @@ class DownloadService : Service() {
     private var job: Job? = null
     private var engine: DownloadEngine? = null
     private var currentId: String? = null
+    private var streamJob: Job? = null
+    private var streamId: String? = null
+    private var streamInput: InputStream? = null
+
+    @Volatile
+    private var streamCancelled = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -93,7 +113,13 @@ class DownloadService : Service() {
                 }
             }
             ACTION_CANCEL -> {
-                if (id != null && id == currentId) {
+                if (id != null && id == streamId) {
+                    streamCancelled = true
+                    try {
+                        streamInput?.close()
+                    } catch (_: Exception) {
+                    }
+                } else if (id != null && id == currentId) {
                     engine?.cancel()
                 } else if (id != null) {
                     cancelFiles(id)
@@ -102,6 +128,9 @@ class DownloadService : Service() {
                     broadcast(id)
                     stopIfIdle()
                 }
+            }
+            ACTION_STREAM -> {
+                if (id != null) startStream(id)
             }
             else -> {
                 ensureForeground()
@@ -212,6 +241,99 @@ class DownloadService : Service() {
         pump()
     }
 
+    private fun startStream(taskId: String) {
+        val stream = streamMap.remove(taskId) ?: return
+        val task = DownloadStore.get(taskId)
+        if (task == null) {
+            try {
+                stream.close()
+            } catch (_: Exception) {
+            }
+            return
+        }
+        DownloadStore.update(taskId) { it.status = DownloadStore.STATUS_RUNNING }
+        try {
+            startForeground(
+                Notifications.FOREGROUND_ID,
+                Notifications.progress(this, DownloadStore.get(taskId) ?: task, false)
+            )
+        } catch (_: Exception) {
+        }
+        streamId = taskId
+        streamInput = stream
+        streamCancelled = false
+        streamJob = scope.launch {
+            val dir = File(filesDir, "download_tmp").apply { mkdirs() }
+            val part = File(dir, "$taskId.part")
+            var done = 0L
+            var lastReport = 0L
+            var lastBytes = 0L
+            try {
+                part.outputStream().use { out ->
+                    stream.use { input ->
+                        streamInput = input
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            if (streamCancelled) throw InterruptedException("cancelled")
+                            val read = input.read(buf)
+                            if (read < 0) break
+                            out.write(buf, 0, read)
+                            done += read
+                            val now = System.currentTimeMillis()
+                            if (now - lastReport > 600) {
+                                val speed = (done - lastBytes) * 1000 /
+                                    (now - lastReport).coerceAtLeast(1)
+                                DownloadStore.progress(taskId, done, task.totalBytes, speed)
+                                val cur = DownloadStore.get(taskId)
+                                if (cur != null &&
+                                    com.swiftfox.browser.Settings.downloadNotify
+                                ) {
+                                    Notifications.update(this@DownloadService, cur)
+                                }
+                                broadcast(taskId)
+                                lastReport = now
+                                lastBytes = done
+                            }
+                        }
+                    }
+                }
+                if (streamCancelled) throw InterruptedException("cancelled")
+                val publish = Storage.publish(this@DownloadService, part, task.fileName, task.mimeType)
+                DownloadStore.update(taskId) {
+                    it.status = DownloadStore.STATUS_COMPLETED
+                    it.downloadedBytes = done
+                    if (it.totalBytes <= 0) it.totalBytes = done
+                    it.finalUri = publish.first
+                    it.localPath = publish.second
+                    it.fileName = publish.second.substringAfterLast('/')
+                }
+                DownloadStore.get(taskId)?.let { Notifications.completed(this@DownloadService, it) }
+            } catch (e: Exception) {
+                try {
+                    part.delete()
+                } catch (_: Exception) {
+                }
+                if (streamCancelled) {
+                    DownloadStore.remove(taskId)
+                    Notifications.cancel(this@DownloadService, taskId)
+                } else {
+                    DownloadStore.update(taskId) {
+                        it.status = DownloadStore.STATUS_FAILED
+                        it.error = e.message ?: "下载失败"
+                    }
+                    DownloadStore.get(taskId)?.let {
+                        Notifications.failed(this@DownloadService, it, it.error)
+                    }
+                }
+            } finally {
+                streamInput = null
+                streamId = null
+                broadcast(taskId)
+                stopIfIdle()
+            }
+        }
+    }
+
     private fun cancelFiles(taskId: String) {
         try {
             val dir = File(filesDir, "download_tmp")
@@ -230,7 +352,7 @@ class DownloadService : Service() {
     }
 
     private fun stopIfIdle() {
-        if (job?.isActive == true) return
+        if (job?.isActive == true || streamJob?.isActive == true) return
         if (DownloadStore.all().any { it.status == DownloadStore.STATUS_QUEUED || it.status == DownloadStore.STATUS_RUNNING }) return
         try {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)

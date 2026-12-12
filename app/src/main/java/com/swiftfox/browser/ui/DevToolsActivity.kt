@@ -102,7 +102,7 @@ class DevToolsActivity : AppCompatActivity() {
         binding.devUrl.text = t.url
         binding.devPageTitle.text = t.title
         binding.devUa.text = try {
-            t.webView.settings.userAgentString
+            t.userAgent
         } catch (_: Exception) {
             ""
         }

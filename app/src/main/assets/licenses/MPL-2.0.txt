@@ -1,0 +1,21 @@
+Mozilla Public License Version 2.0
+==================================
+
+SwiftFox 以二进制形式分发 GeckoView（Mozilla Gecko 引擎），
+该组件依据 Mozilla Public License 2.0（MPL-2.0）授权使用与分发。
+
+This product includes GeckoView, which is licensed under the
+Mozilla Public License, v. 2.0.
+
+MPL-2.0 完整条款 / Full license text:
+https://www.mozilla.org/MPL/2.0/
+
+GeckoView 源码 / Corresponding source code:
+https://hg.mozilla.org/releases/mozilla-release/
+https://wiki.mozilla.org/GeckoView
+
+SwiftFox 未修改 GeckoView 源代码，仅以其官方发布的 Maven 构件（AAR）形式集成。
+SwiftFox does not modify GeckoView source code; it integrates the official
+Maven artifact (AAR) as published by Mozilla.
+
+若 MPL 要求提供源代码，可通过上述链接获取与 APK 内版本（Gecko 162.0）对应的源码。

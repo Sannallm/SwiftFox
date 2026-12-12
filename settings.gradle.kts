@@ -12,6 +12,8 @@ dependencyResolutionManagement {
     repositories {
         maven("https://maven.aliyun.com/repository/google")
         maven("https://maven.aliyun.com/repository/public")
+        // 内置 GeckoView 内核
+        maven("https://maven.mozilla.org/maven2")
         google()
         mavenCentral()
     }

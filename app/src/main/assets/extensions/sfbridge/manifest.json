@@ -1,0 +1,29 @@
+{
+  "manifest_version": 2,
+  "name": "SwiftFox Bridge",
+  "version": "1.0.0",
+  "description": "SwiftFox built-in bridge for console, forms, translation and downloads.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "sfbridge@swiftfox"
+    }
+  },
+  "permissions": [
+    "<all_urls>",
+    "tabs",
+    "nativeMessaging",
+    "geckoViewAddons"
+  ],
+  "background": {
+    "scripts": ["background.js"],
+    "persistent": true
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ]
+}

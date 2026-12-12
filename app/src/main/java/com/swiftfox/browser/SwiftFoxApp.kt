@@ -1,7 +1,6 @@
 package com.swiftfox.browser
 
 import android.app.Application
-import android.webkit.WebView
 import com.swiftfox.browser.data.Bookmarks
 import com.swiftfox.browser.data.DownloadStore
 import com.swiftfox.browser.data.HistoryDb
@@ -15,7 +14,6 @@ class SwiftFoxApp : Application() {
         Settings.init(this)
         Settings.applyLanguage()
         Settings.applyNightMode()
-        WebView.setWebContentsDebuggingEnabled(Settings.devtools)
         SiteGuard.init(this)
         Vault.init(this)
         Bookmarks.init(this)

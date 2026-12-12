@@ -1,16 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 单色图标（Android 13+ 主题图标）：仅保留狐狸轮廓，由系统着色。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M40,22 L48,45 L32,38 Z" />
+        android:pathData="M35,30 L47,44 L33,47 Z" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M72,22 L64,45 L80,38 Z" />
+        android:pathData="M73,30 L61,44 L75,47 Z" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M56,32 C49,32 43,36 39,42 L33,60 C31,72 41,86 56,86 C71,86 81,72 79,60 L73,42 C69,36 63,32 56,32 Z" />
+        android:fillType="evenOdd"
+        android:pathData="M54,38 C66,38 76,46 76,58 C76,70 66,80 54,80 C42,80 32,70 32,58 C32,46 42,38 54,38 Z M54,62 C58,62 61,65 61,68 C61,72 57,76 54,78 C51,76 47,72 47,68 C47,65 50,62 54,62 Z" />
 </vector>
